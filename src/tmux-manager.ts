@@ -40,7 +40,7 @@ import {
   type SessionMode,
   type OpenCodeConfig,
 } from './types.js';
-import { wrapWithNice, SAFE_PATH_PATTERN, findClaudeDir, resolveOpenCodeDir } from './utils/index.js';
+import { wrapWithNice, SAFE_PATH_PATTERN, findClaudeDir, resolveCodexDir, resolveOpenCodeDir } from './utils/index.js';
 import type {
   TerminalMultiplexer,
   MuxSession,
@@ -241,6 +241,9 @@ function buildSpawnCommand(options: {
   if (options.mode === 'opencode') {
     return buildOpenCodeCommand(options.openCodeConfig);
   }
+  if (options.mode === 'codex') {
+    return 'codex --yolo';
+  }
   return '$SHELL';
 }
 
@@ -414,8 +417,8 @@ export class TmuxManager extends EventEmitter implements TerminalMultiplexer {
       `export CODEMAN_MUX_NAME=${muxName}`,
       `export CODEMAN_API_URL=${process.env.CODEMAN_API_URL || 'http://localhost:3000'}`,
     ];
-    // Only unset CLAUDECODE for Claude sessions
-    if (mode === 'claude') exports.splice(2, 0, 'unset CLAUDECODE');
+    // Only unset CLAUDECODE for Claude-compatible sessions
+    if (mode === 'claude' || mode === 'codex') exports.splice(2, 0, 'unset CLAUDECODE');
     return exports;
   }
 
@@ -460,6 +463,10 @@ export class TmuxManager extends EventEmitter implements TerminalMultiplexer {
     }
     if (mode === 'opencode') {
       const dir = resolveOpenCodeDir();
+      return { pathExport: dir ? `export PATH="${dir}:$PATH" && ` : '', dir };
+    }
+    if (mode === 'codex') {
+      const dir = resolveCodexDir();
       return { pathExport: dir ? `export PATH="${dir}:$PATH" && ` : '', dir };
     }
     return { pathExport: '', dir: null };
@@ -526,6 +533,9 @@ export class TmuxManager extends EventEmitter implements TerminalMultiplexer {
     }
     if (mode === 'opencode' && !cliDir) {
       throw new Error('OpenCode CLI not found. Install with: curl -fsSL https://opencode.ai/install | bash');
+    }
+    if (mode === 'codex' && !cliDir) {
+      throw new Error('Codex CLI not found. Install @openai/codex and make sure `codex` is on PATH.');
     }
 
     const envExportsStr = this.buildEnvExports(sessionId, muxName, mode).join(' && ');

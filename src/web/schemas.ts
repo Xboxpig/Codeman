@@ -121,7 +121,7 @@ const OpenCodeConfigSchema = z
 
 export const CreateSessionSchema = z.object({
   workingDir: safePathSchema.optional(),
-  mode: z.enum(['claude', 'shell', 'opencode']).optional(),
+  mode: z.enum(['claude', 'shell', 'opencode', 'codex']).optional(),
   name: z.string().max(100).optional(),
   envOverrides: safeEnvOverridesSchema,
   /** Model override to write to .claude/settings.local.json (e.g., "opus[1m]"). Empty string clears. */
@@ -163,6 +163,7 @@ export const CreateCaseSchema = z.object({
     .string()
     .regex(/^[a-zA-Z0-9_-]+$/, 'Invalid case name format. Use only letters, numbers, hyphens, underscores.'),
   description: z.string().max(1000).optional(),
+  path: safePathSchema.optional(),
 });
 
 // ========== Quick Start ==========
@@ -176,7 +177,7 @@ export const QuickStartSchema = z.object({
     .string()
     .regex(/^[a-zA-Z0-9_-]+$/, 'Invalid case name format. Use only letters, numbers, hyphens, underscores.')
     .optional(),
-  mode: z.enum(['claude', 'shell', 'opencode']).optional(),
+  mode: z.enum(['claude', 'shell', 'opencode', 'codex']).optional(),
   openCodeConfig: OpenCodeConfigSchema,
   envOverrides: safeEnvOverridesSchema,
 });
@@ -499,16 +500,21 @@ export const SubagentWindowStatesSchema = z
 /** PUT /api/subagent-parents */
 export const SubagentParentMapSchema = z.record(z.string(), z.string());
 
+const OptionalDurationMinutesSchema = z.preprocess(
+  (value) => (value === null ? undefined : value),
+  z.number().int().min(1).max(14400).optional()
+);
+
 /** POST /api/sessions/:id/interactive-respawn */
 export const InteractiveRespawnSchema = z.object({
   respawnConfig: RespawnConfigSchema.optional(),
-  durationMinutes: z.number().int().min(1).max(14400).optional(),
+  durationMinutes: OptionalDurationMinutesSchema,
 });
 
 /** POST /api/sessions/:id/respawn/enable */
 export const RespawnEnableSchema = z.object({
   config: RespawnConfigSchema.optional(),
-  durationMinutes: z.number().int().min(1).max(14400).optional(),
+  durationMinutes: OptionalDurationMinutesSchema,
 });
 
 // ========== Web Push ==========

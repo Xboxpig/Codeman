@@ -1570,7 +1570,7 @@ Object.assign(CodemanApp.prototype, {
           brightCyan: '#66d9e8',
           brightWhite: '#ffffff',
         },
-        fontFamily: '"Fira Code", "Cascadia Code", "JetBrains Mono", "SF Mono", Monaco, monospace',
+        fontFamily: '"Noto Sans Mono", "Noto Sans Mono CJK SC", "Noto Sans CJK SC", "Noto Sans Symbols 2", "Noto Sans Symbols", "Noto Color Emoji", monospace',
         fontSize: 12,
         lineHeight: 1.2,
         cursorBlink: true,

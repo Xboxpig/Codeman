@@ -145,6 +145,9 @@ Object.assign(CodemanApp.prototype, {
     if (mode === 'opencode') {
       return this.runOpenCode();
     }
+    if (mode === 'codex') {
+      return this.runCodex();
+    }
     return this.runClaude();
   },
 
@@ -241,7 +244,7 @@ Object.assign(CodemanApp.prototype, {
       gearBtn.className = `btn-toolbar btn-run-gear mode-${mode}`;
     }
     if (label) {
-      label.textContent = mode === 'opencode' ? 'Run OC' : 'Run';
+      label.textContent = mode === 'opencode' ? 'Run OC' : mode === 'codex' ? 'Run CX' : 'Run';
     }
   },
 
@@ -565,6 +568,34 @@ Object.assign(CodemanApp.prototype, {
     }
   },
 
+  async runCodex() {
+    const caseName = document.getElementById('quickStartCase').value || 'testcase';
+
+    this.terminal.clear();
+    this.terminal.writeln(`\x1b[1;36m Starting Codex session in ${caseName}...\x1b[0m`);
+    this.terminal.writeln('');
+    this.terminal.focus();
+
+    try {
+      const res = await fetch('/api/quick-start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          caseName,
+          mode: 'codex',
+        })
+      });
+      const data = await res.json();
+      if (!data.success) throw new Error(data.error || 'Failed to start Codex');
+
+      if (data.sessionId) {
+        await this.selectSession(data.sessionId);
+      }
+    } catch (err) {
+      this.terminal.writeln(`\x1b[1;31m Codex start failed: ${escapeHtml(err.message || String(err))}\x1b[0m`);
+    }
+  },
+
 
   // ═══════════════════════════════════════════════════════════════
   // Session Options Modal
@@ -597,18 +628,20 @@ Object.assign(CodemanApp.prototype, {
       stopBtn.style.display = 'none';
     }
 
-    // Only show respawn section for claude mode sessions with a running process
+    // Show respawn for supported AI sessions with a running process
     const respawnSection = document.getElementById('sessionRespawnSection');
-    if (session.mode === 'claude' && session.pid) {
+    if ((session.mode === 'claude' || session.mode === 'codex') && session.pid) {
       respawnSection.style.display = '';
     } else {
       respawnSection.style.display = 'none';
     }
 
-    // Hide Claude-specific options for OpenCode sessions
+    // Hide Claude-specific options for non-Claude sessions
     const isOpenCode = session.mode === 'opencode';
+    const isClaude = session.mode === 'claude';
     const claudeOnlyEls = document.querySelectorAll('[data-claude-only]');
-    claudeOnlyEls.forEach(el => { el.style.display = isOpenCode ? 'none' : ''; });
+    claudeOnlyEls.forEach(el => { el.style.display = isClaude ? '' : 'none'; });
+    this.applyRespawnModeUi?.(session.mode);
 
     // Reset duration presets to default (unlimited)
     this.selectDurationPreset('');
@@ -652,7 +685,7 @@ Object.assign(CodemanApp.prototype, {
     document.getElementById('respawnPresetSelect').value = '';
     document.getElementById('presetDescriptionHint').textContent = '';
 
-    // Hide Ralph/Todo tab and Respawn tab for opencode sessions (not supported)
+    // Hide Ralph/Todo for non-Claude sessions; Respawn is supported for Claude and Codex
     const ralphTabBtn = document.querySelector('#sessionOptionsModal .modal-tab-btn[data-tab="ralph"]');
     const respawnTabBtn = document.querySelector('#sessionOptionsModal .modal-tab-btn[data-tab="respawn"]');
     if (isOpenCode) {
@@ -660,13 +693,16 @@ Object.assign(CodemanApp.prototype, {
       if (respawnTabBtn) respawnTabBtn.style.display = 'none';
       // Default to Context tab for opencode sessions since Respawn is hidden
       this.switchOptionsTab('context');
+    } else if (!isClaude) {
+      if (ralphTabBtn) ralphTabBtn.style.display = 'none';
+      if (respawnTabBtn) respawnTabBtn.style.display = '';
     } else {
       if (ralphTabBtn) ralphTabBtn.style.display = '';
       if (respawnTabBtn) respawnTabBtn.style.display = '';
     }
 
-    // Populate Ralph Wiggum form with current session values (skip for opencode)
-    if (!isOpenCode) {
+    // Populate Ralph Wiggum form with current session values (Claude only)
+    if (isClaude) {
       const ralphState = this.ralphStates.get(sessionId);
       this.populateRalphForm({
         enabled: ralphState?.loop?.enabled ?? session.ralphLoop?.enabled ?? false,
@@ -756,12 +792,16 @@ Object.assign(CodemanApp.prototype, {
 
   async autoSaveRespawnConfig() {
     if (!this.editingSessionId) return;
+    const mode = this.sessions.get(this.editingSessionId)?.mode || 'claude';
+    const isCodex = mode === 'codex';
     const config = {
+      ...(isCodex ? { idleTimeoutMs: this.getCodexPromptIntervalMs?.() || 60000 } : {}),
       updatePrompt: document.getElementById('modalRespawnPrompt').value,
-      sendClear: document.getElementById('modalRespawnSendClear').checked,
-      sendInit: document.getElementById('modalRespawnSendInit').checked,
-      kickstartPrompt: document.getElementById('modalRespawnKickstart').value.trim() || undefined,
-      autoAcceptPrompts: document.getElementById('modalRespawnAutoAccept').checked,
+      sendClear: isCodex ? false : document.getElementById('modalRespawnSendClear').checked,
+      sendInit: isCodex ? false : document.getElementById('modalRespawnSendInit').checked,
+      kickstartPrompt: isCodex ? undefined : document.getElementById('modalRespawnKickstart').value.trim() || undefined,
+      autoAcceptPrompts: isCodex ? false : document.getElementById('modalRespawnAutoAccept').checked,
+      ...(isCodex ? { aiIdleCheckEnabled: false, aiPlanCheckEnabled: false } : {}),
     };
     try {
       await this._apiPut(`/api/sessions/${this.editingSessionId}/respawn/config`, config);
@@ -781,6 +821,10 @@ Object.assign(CodemanApp.prototype, {
         document.getElementById('modalRespawnSendInit').checked = c.sendInit ?? true;
         document.getElementById('modalRespawnKickstart').value = c.kickstartPrompt || '';
         document.getElementById('modalRespawnAutoAccept').checked = c.autoAcceptPrompts ?? true;
+        const intervalInput = document.getElementById('modalCodexRespawnInterval');
+        if (intervalInput && c.idleTimeoutMs) {
+          intervalInput.value = String(Math.max(1, Math.round(c.idleTimeoutMs / 1000)));
+        }
         // Restore duration if set
         if (c.durationMinutes) {
           const presetBtn = document.querySelector(`.duration-preset-btn[data-minutes="${c.durationMinutes}"]`);
@@ -1068,6 +1112,7 @@ Object.assign(CodemanApp.prototype, {
   showCreateCaseModal() {
     document.getElementById('newCaseName').value = '';
     document.getElementById('newCaseDescription').value = '';
+    document.getElementById('newCasePath').value = '';
     document.getElementById('linkCaseName').value = '';
     document.getElementById('linkCasePath').value = '';
     // Reset to first tab
@@ -1145,6 +1190,7 @@ Object.assign(CodemanApp.prototype, {
   async createCase() {
     const name = document.getElementById('newCaseName').value.trim();
     const description = document.getElementById('newCaseDescription').value.trim();
+    const path = document.getElementById('newCasePath').value.trim();
 
     if (!name) {
       this.showToast('Please enter a case name', 'error');
@@ -1160,13 +1206,13 @@ Object.assign(CodemanApp.prototype, {
       const res = await fetch('/api/cases', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, description })
+        body: JSON.stringify({ name, description, ...(path ? { path } : {}) })
       });
 
       const data = await res.json();
       if (data.success) {
         this.closeCreateCaseModal();
-        this.showToast(`Case "${name}" created`, 'success');
+        this.showToast(path ? `Case "${name}" bound to ${path}` : `Case "${name}" created`, 'success');
         // Reload cases and select the new one
         await this.loadQuickStartCases(name);
         // Save as last used case
@@ -1240,7 +1286,7 @@ Object.assign(CodemanApp.prototype, {
     cases.forEach((c, idx) => {
       const isFirst = idx === 0;
       const isLast = idx === cases.length - 1;
-      const pathDisplay = c.path ? c.path.replace(/^\/Users\/[^/]+/, '~') : '';
+      const pathDisplay = c.path ? c.path.replace(/^\/home\/[^/]+/, '~').replace(/^\/Users\/[^/]+/, '~') : '';
       html += `
         <div class="case-manage-item" data-case="${escapeHtml(c.name)}">
           <div class="case-manage-info">
@@ -1252,6 +1298,8 @@ Object.assign(CodemanApp.prototype, {
                     title="Move up" ${isFirst ? 'disabled' : ''}>&#x25B2;</button>
             <button class="case-manage-btn" onclick="app.moveCaseDown('${escapeHtml(c.name)}')"
                     title="Move down" ${isLast ? 'disabled' : ''}>&#x25BC;</button>
+            <button class="case-manage-btn" onclick="app.editCasePath('${escapeHtml(c.name)}')"
+                    title="Set working directory">&#x270E;</button>
             <button class="case-manage-btn case-manage-btn-delete" onclick="app.deleteCase('${escapeHtml(c.name)}')"
                     title="Delete case">&#x2715;</button>
           </div>
@@ -1259,6 +1307,35 @@ Object.assign(CodemanApp.prototype, {
       `;
     });
     container.innerHTML = html;
+  },
+
+  async editCasePath(name) {
+    const current = (this.cases || []).find(c => c.name === name)?.path || '';
+    const nextPath = prompt(`Working directory for "${name}"`, current);
+    if (nextPath === null) return;
+    const path = nextPath.trim();
+    if (!path) {
+      this.showToast('Please enter an absolute folder path', 'error');
+      return;
+    }
+
+    try {
+      const res = await fetch(`/api/cases/${encodeURIComponent(name)}/path`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path })
+      });
+      const data = await res.json();
+      if (data.success) {
+        this.showToast(`Case "${name}" now uses ${path}`, 'success');
+        await this.loadQuickStartCases(name);
+        this.renderCaseManageList();
+      } else {
+        this.showToast(data.error || 'Failed to update case path', 'error');
+      }
+    } catch (err) {
+      this.showToast('Failed to update case path: ' + err.message, 'error');
+    }
   },
 
   async moveCaseUp(name) {

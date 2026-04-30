@@ -551,6 +551,8 @@ const DEFAULT_CONFIG: RespawnConfig = {
  *
  * Monitors a Claude Code session for idle state and automatically cycles
  * through update → clear → init steps to keep the session productive.
+ * Codex sessions use a simpler timer-only loop: send the configured prompt
+ * followed by Enter every `idleTimeoutMs`, with no idle/status detection.
  *
  * ## How It Works
  *
@@ -1171,6 +1173,11 @@ export class RespawnController extends EventEmitter {
       return;
     }
 
+    if (this.session.mode === 'codex') {
+      this.startCodexTimerLoop();
+      return;
+    }
+
     this.log('Starting respawn controller (multi-layer detection)');
 
     // Re-setup AI checker listeners in case they were removed by a previous stop()
@@ -1266,8 +1273,83 @@ export class RespawnController extends EventEmitter {
     if (!this.terminalHandler) {
       this.setupTerminalListener();
     }
+    if (this.session.mode === 'codex') {
+      if (this._state === 'watching') {
+        this.scheduleCodexPrompt();
+      }
+      return;
+    }
     if (this._state === 'watching') {
       this.checkIdleAndMaybeStart();
+    }
+  }
+
+  /**
+   * Codex has no reliable status hooks in this integration. For Codex, respawn
+   * means "send the configured prompt on a fixed timer" and nothing more.
+   */
+  private startCodexTimerLoop(): void {
+    this.log('Starting Codex timer-only prompt loop');
+    this.clearTimers();
+    this.aiChecker.cancel();
+    this.planChecker.cancel();
+    this.resetHookState();
+    const now = Date.now();
+    this.lastActivityTime = now;
+    this.lastOutputTime = now;
+    this.lastTokenChangeTime = now;
+    this.lastWorkingPatternTime = now;
+    this.setState('watching');
+    this.startDetectionUpdates();
+    this.idleDetectionStartTime = now;
+    void this.sendCodexPromptOnce();
+  }
+
+  private scheduleCodexPrompt(): void {
+    if (this._state === 'stopped' || this.session.mode !== 'codex') return;
+    this.startTrackedTimer(
+      'codex-prompt',
+      this.config.idleTimeoutMs,
+      () => {
+        void this.sendCodexPromptOnce();
+      },
+      'next Codex prompt'
+    );
+  }
+
+  private async sendCodexPromptOnce(): Promise<void> {
+    if (this._state === 'stopped' || this.session.mode !== 'codex') return;
+    if (!this.session.pid) {
+      this.logAction('blocked', 'Codex prompt skipped: session is not running');
+      this.emit('respawnBlocked', { reason: 'no_pty', details: 'Session PTY process not running' });
+      this.scheduleCodexPrompt();
+      return;
+    }
+
+    this.cycleCount++;
+    this.log(`Starting Codex timed prompt #${this.cycleCount}`);
+    this.emit('respawnCycleStarted', this.cycleCount);
+    this.startCycleMetrics('codex_timer');
+    this.setState('sending_update');
+
+    const prompt = this.config.updatePrompt;
+    try {
+      this.logAction('command', `Sending Codex prompt: "${prompt.substring(0, 50)}..."`);
+      await this.session.writeViaMux(`${prompt}\r`);
+      this.emit('stepSent', 'update', prompt);
+      this.emit('stepCompleted', 'update');
+      this.log(`Codex timed prompt #${this.cycleCount} sent`);
+      this.emit('respawnCycleCompleted', this.cycleCount);
+      this.completeCycleMetrics('success');
+    } catch (err) {
+      this.log(`Codex timed prompt failed: ${getErrorMessage(err)}`);
+      this.emit('error', err);
+      this.completeCycleMetrics('error');
+    }
+
+    if ((this._state as RespawnState) !== 'stopped') {
+      this.setState('watching');
+      this.scheduleCodexPrompt();
     }
   }
 

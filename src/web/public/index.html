@@ -277,6 +277,10 @@
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"/></svg>
               Run OpenCode
             </button>
+            <button class="welcome-btn welcome-btn-codex" onclick="app.setRunMode('codex'); app.runCodex()">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+              Run Codex
+            </button>
           </div>
           <div class="welcome-qr" id="welcomeQr" onclick="app.toggleWelcomeQrSize()">
             <div class="welcome-qr-inner" id="welcomeQrInner"></div>
@@ -368,6 +372,9 @@
               </button>
               <button class="run-mode-option" data-mode="opencode" onclick="app.setRunMode('opencode')">
                 <span class="run-mode-dot opencode"></span>OpenCode
+              </button>
+              <button class="run-mode-option" data-mode="codex" onclick="app.setRunMode('codex')">
+                <span class="run-mode-dot codex"></span>Codex
               </button>
               <div class="run-mode-sep"></div>
               <div class="run-mode-header">Recent Sessions</div>
@@ -620,8 +627,17 @@
               </div>
             </div>
 
-            <div class="form-section-header">Presets</div>
-            <div class="form-row">
+            <div class="form-row hidden" id="modalCodexRespawnIntervalRow">
+              <label>Prompt Interval</label>
+              <div class="input-suffix input-suffix-sm" style="width: 120px;">
+                <input type="number" id="modalCodexRespawnInterval" value="60" min="1" max="600" onchange="app.autoSaveRespawnConfig()">
+                <span>sec</span>
+              </div>
+              <span class="form-hint">Codex loop only sends this prompt plus Enter on this fixed interval.</span>
+            </div>
+
+            <div class="form-section-header" data-respawn-claude-only>Presets</div>
+            <div class="form-row" data-respawn-claude-only>
               <label>Load Preset</label>
               <div class="preset-selector">
                 <select id="respawnPresetSelect" onchange="app.updatePresetDescription()">
@@ -643,7 +659,7 @@
               <textarea id="modalRespawnPrompt" rows="3" placeholder="Prompt to send when idle" onchange="app.autoSaveRespawnConfig()" style="resize: vertical; min-height: 60px;">update all the docs and CLAUDE.md</textarea>
             </div>
 
-            <div class="respawn-options-row" style="margin: 8px 0;">
+            <div class="respawn-options-row" style="margin: 8px 0;" data-respawn-claude-only>
               <label class="checkbox-inline">
                 <input type="checkbox" id="modalRespawnSendClear" checked onchange="app.autoSaveRespawnConfig()">
                 <span>2. Send /clear</span>
@@ -654,20 +670,20 @@
               </label>
             </div>
 
-            <div class="form-row">
+            <div class="form-row" data-respawn-claude-only>
               <label>4. Kickstart Prompt</label>
               <textarea id="modalRespawnKickstart" rows="2" placeholder="Optional: prompt if /init doesn't trigger work" onchange="app.autoSaveRespawnConfig()" style="resize: vertical; min-height: 40px;"></textarea>
               <span class="form-hint">Sent only when /init completes but Claude stays idle</span>
             </div>
 
-            <div class="form-section-header">Behavior</div>
-            <div class="respawn-options-row">
+            <div class="form-section-header" data-respawn-claude-only>Behavior</div>
+            <div class="respawn-options-row" data-respawn-claude-only>
               <label class="checkbox-inline">
                 <input type="checkbox" id="modalRespawnAutoAccept" checked onchange="app.autoSaveRespawnConfig()">
                 <span>Auto-accept prompts</span>
               </label>
             </div>
-            <span class="form-hint">Auto-accept presses Enter for plan approvals and default question options</span>
+            <span class="form-hint" data-respawn-claude-only>Auto-accept presses Enter for plan approvals and default question options</span>
           </div>
           </div><!-- End respawn-tab -->
 
@@ -1416,6 +1432,11 @@
             <div class="form-row">
               <label>Description (optional)</label>
               <input type="text" id="newCaseDescription" placeholder="A brief description..." autocomplete="off">
+            </div>
+            <div class="form-row">
+              <label>Working Dir (optional)</label>
+              <input type="text" id="newCasePath" placeholder="/home/user/projects/my-project" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+              <span class="form-hint">Leave empty to create under ~/codeman-cases/. Fill an existing absolute path to bind this case to that folder.</span>
             </div>
           </div>
           <!-- Link Existing Tab -->

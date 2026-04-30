@@ -61,14 +61,19 @@ export function registerCaseRoutes(app: FastifyInstance, ctx: EventPort & Config
 
     // Get linked cases
     const linkedCases = await readLinkedCases();
-    const existingNames = new Set(cases.map((c) => c.name));
     for (const [name, path] of Object.entries(linkedCases)) {
-      if (!existingNames.has(name) && SAFE_CASE_NAME.test(name) && existsSync(path)) {
-        cases.push({
+      if (SAFE_CASE_NAME.test(name) && existsSync(path)) {
+        const linkedCase = {
           name,
           path,
           hasClaudeMd: existsSync(join(path, 'CLAUDE.md')),
-        });
+        };
+        const existingIndex = cases.findIndex((c) => c.name === name);
+        if (existingIndex >= 0) {
+          cases[existingIndex] = linkedCase;
+        } else {
+          cases.push(linkedCase);
+        }
       }
     }
 
@@ -88,7 +93,39 @@ export function registerCaseRoutes(app: FastifyInstance, ctx: EventPort & Config
   });
 
   app.post('/api/cases', async (req): Promise<ApiResponse<{ case: { name: string; path: string } }>> => {
-    const { name, description } = parseBody(CreateCaseSchema, req.body);
+    const { name, description, path: targetPath } = parseBody(CreateCaseSchema, req.body);
+
+    if (targetPath) {
+      if (!existsSync(targetPath)) {
+        return createErrorResponse(ApiErrorCode.NOT_FOUND, `Folder not found: ${targetPath}`);
+      }
+      try {
+        const stat = await fs.stat(targetPath);
+        if (!stat.isDirectory()) {
+          return createErrorResponse(ApiErrorCode.INVALID_INPUT, 'Working directory is not a directory');
+        }
+      } catch (err) {
+        return createErrorResponse(ApiErrorCode.OPERATION_FAILED, getErrorMessage(err));
+      }
+
+      const linkedCases = await readLinkedCases();
+      if (linkedCases[name] || existsSync(join(CASES_DIR, name))) {
+        return createErrorResponse(ApiErrorCode.ALREADY_EXISTS, 'Case already exists');
+      }
+
+      try {
+        const codemanDir = join(homedir(), '.codeman');
+        if (!existsSync(codemanDir)) {
+          mkdirSync(codemanDir, { recursive: true });
+        }
+        linkedCases[name] = targetPath;
+        await fs.writeFile(LINKED_CASES_FILE, JSON.stringify(linkedCases, null, 2));
+        ctx.broadcast(SseEvent.CaseLinked, { name, path: targetPath });
+        return { success: true, data: { case: { name, path: targetPath } } };
+      } catch (err) {
+        return createErrorResponse(ApiErrorCode.OPERATION_FAILED, getErrorMessage(err));
+      }
+    }
 
     const casePath = validatePathWithinBase(name, CASES_DIR);
     if (!casePath) {
@@ -114,6 +151,45 @@ export function registerCaseRoutes(app: FastifyInstance, ctx: EventPort & Config
       ctx.broadcast(SseEvent.CaseCreated, { name, path: casePath });
 
       return { success: true, data: { case: { name, path: casePath } } };
+    } catch (err) {
+      return createErrorResponse(ApiErrorCode.OPERATION_FAILED, getErrorMessage(err));
+    }
+  });
+
+  app.put('/api/cases/:name/path', async (req): Promise<ApiResponse<{ case: { name: string; path: string } }>> => {
+    const { name } = req.params as { name: string };
+    if (!SAFE_CASE_NAME.test(name)) {
+      return createErrorResponse(ApiErrorCode.INVALID_INPUT, 'Invalid case name');
+    }
+
+    const { path: folderPath } = parseBody(LinkCaseSchema.pick({ path: true }), req.body, 'Invalid request body');
+    if (!existsSync(folderPath)) {
+      return createErrorResponse(ApiErrorCode.NOT_FOUND, `Folder not found: ${folderPath}`);
+    }
+    try {
+      const stat = await fs.stat(folderPath);
+      if (!stat.isDirectory()) {
+        return createErrorResponse(ApiErrorCode.INVALID_INPUT, 'Working directory is not a directory');
+      }
+    } catch (err) {
+      return createErrorResponse(ApiErrorCode.OPERATION_FAILED, getErrorMessage(err));
+    }
+
+    const linkedCases = await readLinkedCases();
+    const managedCasePath = join(CASES_DIR, name);
+    if (!linkedCases[name] && !existsSync(managedCasePath)) {
+      return createErrorResponse(ApiErrorCode.NOT_FOUND, `Case "${name}" not found`);
+    }
+
+    try {
+      const codemanDir = join(homedir(), '.codeman');
+      if (!existsSync(codemanDir)) {
+        mkdirSync(codemanDir, { recursive: true });
+      }
+      linkedCases[name] = folderPath;
+      await fs.writeFile(LINKED_CASES_FILE, JSON.stringify(linkedCases, null, 2));
+      ctx.broadcast(SseEvent.CaseLinked, { name, path: folderPath });
+      return { success: true, data: { case: { name, path: folderPath } } };
     } catch (err) {
       return createErrorResponse(ApiErrorCode.OPERATION_FAILED, getErrorMessage(err));
     }

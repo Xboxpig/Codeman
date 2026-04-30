@@ -31,6 +31,28 @@ const noopEventPort: EventPort = {
   getSseClientCount: () => 0,
 };
 
+const CODEX_RESPAWN_DEFAULTS: Partial<RespawnConfig> = {
+  updatePrompt: 'Continue working on the current task. If it is complete, choose the next useful step and proceed.',
+  sendClear: false,
+  sendInit: false,
+  autoAcceptPrompts: false,
+  aiIdleCheckEnabled: false,
+  aiPlanCheckEnabled: false,
+};
+
+function withModeDefaults(sessionMode: string, config?: Partial<RespawnConfig>): Partial<RespawnConfig> | undefined {
+  if (sessionMode !== 'codex') return config;
+  return {
+    ...CODEX_RESPAWN_DEFAULTS,
+    ...config,
+    sendClear: false,
+    sendInit: false,
+    autoAcceptPrompts: false,
+    aiIdleCheckEnabled: false,
+    aiPlanCheckEnabled: false,
+  };
+}
+
 export function registerRespawnRoutes(
   app: FastifyInstance,
   ctx: SessionPort & EventPort & RespawnPort & ConfigPort & InfraPort
@@ -98,12 +120,12 @@ export function registerRespawnRoutes(
     if (!controller) {
       // Merge request body with pre-saved config from mux-sessions.json
       const preConfig = ctx.mux.getSession(id)?.respawnConfig;
-      const config = body || preConfig ? { ...preConfig, ...body } : undefined;
+      const config = withModeDefaults(session.mode, body || preConfig ? { ...preConfig, ...body } : undefined);
       controller = new RespawnController(session, config);
       ctx.respawnControllers.set(id, controller);
       ctx.setupRespawnListeners(id, controller);
     } else if (body) {
-      controller.updateConfig(body);
+      controller.updateConfig(withModeDefaults(session.mode, body) ?? body);
     }
 
     controller.start();
@@ -165,7 +187,7 @@ export function registerRespawnRoutes(
 
     if (controller) {
       // Update running controller
-      controller.updateConfig(config);
+      controller.updateConfig(withModeDefaults(session.mode, config) ?? config);
       ctx.saveRespawnConfig(id, controller.getConfig());
       ctx.persistSessionState(session);
       ctx.broadcast(SseEvent.RespawnConfigUpdated, { sessionId: id, config: controller.getConfig() });
@@ -178,14 +200,19 @@ export function registerRespawnRoutes(
     const merged: PersistedRespawnConfig = {
       enabled: config.enabled ?? currentConfig?.enabled ?? false,
       idleTimeoutMs: config.idleTimeoutMs ?? currentConfig?.idleTimeoutMs ?? 10000,
-      updatePrompt: config.updatePrompt ?? currentConfig?.updatePrompt ?? 'update all the docs and CLAUDE.md',
+      updatePrompt:
+        config.updatePrompt ??
+        currentConfig?.updatePrompt ??
+        (session.mode === 'codex' ? CODEX_RESPAWN_DEFAULTS.updatePrompt! : 'update all the docs and CLAUDE.md'),
       interStepDelayMs: config.interStepDelayMs ?? currentConfig?.interStepDelayMs ?? 1000,
-      sendClear: config.sendClear ?? currentConfig?.sendClear ?? true,
-      sendInit: config.sendInit ?? currentConfig?.sendInit ?? true,
+      sendClear: config.sendClear ?? currentConfig?.sendClear ?? (session.mode === 'codex' ? false : true),
+      sendInit: config.sendInit ?? currentConfig?.sendInit ?? (session.mode === 'codex' ? false : true),
       kickstartPrompt: config.kickstartPrompt ?? currentConfig?.kickstartPrompt,
-      autoAcceptPrompts: config.autoAcceptPrompts ?? currentConfig?.autoAcceptPrompts ?? true,
+      autoAcceptPrompts:
+        config.autoAcceptPrompts ?? currentConfig?.autoAcceptPrompts ?? (session.mode === 'codex' ? false : true),
       autoAcceptDelayMs: config.autoAcceptDelayMs ?? currentConfig?.autoAcceptDelayMs ?? 8000,
-      aiIdleCheckEnabled: config.aiIdleCheckEnabled ?? currentConfig?.aiIdleCheckEnabled ?? true,
+      aiIdleCheckEnabled:
+        session.mode === 'codex' ? false : (config.aiIdleCheckEnabled ?? currentConfig?.aiIdleCheckEnabled ?? true),
       aiIdleCheckModel: config.aiIdleCheckModel ?? currentConfig?.aiIdleCheckModel ?? AI_CHECK_MODEL,
       aiIdleCheckMaxContext:
         config.aiIdleCheckMaxContext ?? currentConfig?.aiIdleCheckMaxContext ?? AI_IDLE_CHECK_MAX_CONTEXT,
@@ -193,7 +220,8 @@ export function registerRespawnRoutes(
         config.aiIdleCheckTimeoutMs ?? currentConfig?.aiIdleCheckTimeoutMs ?? AI_IDLE_CHECK_TIMEOUT_MS,
       aiIdleCheckCooldownMs:
         config.aiIdleCheckCooldownMs ?? currentConfig?.aiIdleCheckCooldownMs ?? AI_IDLE_CHECK_COOLDOWN_MS,
-      aiPlanCheckEnabled: config.aiPlanCheckEnabled ?? currentConfig?.aiPlanCheckEnabled ?? true,
+      aiPlanCheckEnabled:
+        session.mode === 'codex' ? false : (config.aiPlanCheckEnabled ?? currentConfig?.aiPlanCheckEnabled ?? true),
       aiPlanCheckModel: config.aiPlanCheckModel ?? currentConfig?.aiPlanCheckModel ?? AI_CHECK_MODEL,
       aiPlanCheckMaxContext:
         config.aiPlanCheckMaxContext ?? currentConfig?.aiPlanCheckMaxContext ?? AI_PLAN_CHECK_MAX_CONTEXT,
@@ -238,7 +266,7 @@ export function registerRespawnRoutes(
 
     try {
       // Auto-detect completion phrase from CLAUDE.md BEFORE starting (only if globally enabled and not explicitly disabled by user)
-      if (ctx.store.getConfig().ralphEnabled && !session.ralphTracker.autoEnableDisabled) {
+      if (session.mode === 'claude' && ctx.store.getConfig().ralphEnabled && !session.ralphTracker.autoEnableDisabled) {
         autoConfigureRalph(session, session.workingDir, noopEventPort);
         if (!session.ralphTracker.enabled) {
           session.ralphTracker.enable();
@@ -258,7 +286,7 @@ export function registerRespawnRoutes(
       ctx.broadcast(SseEvent.SessionUpdated, { session: ctx.getSessionStateWithRespawn(session) });
 
       // Create and start respawn controller
-      const controller = new RespawnController(session, body?.respawnConfig);
+      const controller = new RespawnController(session, withModeDefaults(session.mode, body?.respawnConfig));
       ctx.respawnControllers.set(id, controller);
       ctx.setupRespawnListeners(id, controller);
       controller.start();
@@ -314,7 +342,10 @@ export function registerRespawnRoutes(
 
     // Create and start new respawn controller (merge with pre-saved config)
     const preConfig = ctx.mux.getSession(id)?.respawnConfig;
-    const config = body?.config || preConfig ? { ...preConfig, ...body?.config } : undefined;
+    const config = withModeDefaults(
+      session.mode,
+      body?.config || preConfig ? { ...preConfig, ...body?.config } : undefined
+    );
     const controller = new RespawnController(session, config);
     ctx.respawnControllers.set(id, controller);
     ctx.setupRespawnListeners(id, controller);

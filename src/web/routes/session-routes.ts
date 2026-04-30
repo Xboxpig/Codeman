@@ -175,7 +175,7 @@ export function registerSessionRoutes(
     //     .claude/settings.local.json in arbitrary user repos that POST /api/sessions
     //     can target, because those may have hand-authored values).
     const canStripDisk =
-      body.mode !== 'opencode' &&
+      (body.mode ?? 'claude') === 'claude' &&
       body.envOverrides &&
       Object.keys(body.envOverrides).length > 0 &&
       workingDir.startsWith(CASES_DIR + '/');
@@ -195,6 +195,15 @@ export function registerSessionRoutes(
         return createErrorResponse(
           ApiErrorCode.OPERATION_FAILED,
           'OpenCode CLI not found. Install with: curl -fsSL https://opencode.ai/install | bash'
+        );
+      }
+    }
+    if (body.mode === 'codex') {
+      const { isCodexAvailable } = await import('../../utils/codex-cli-resolver.js');
+      if (!isCodexAvailable()) {
+        return createErrorResponse(
+          ApiErrorCode.OPERATION_FAILED,
+          'Codex CLI not found. Install @openai/codex and make sure `codex` is on PATH.'
         );
       }
     }
@@ -447,12 +456,8 @@ export function registerSessionRoutes(
 
     try {
       // Auto-detect completion phrase from CLAUDE.md BEFORE starting (only if globally enabled and not explicitly disabled by user)
-      // Ralph tracker is not supported for opencode sessions
-      if (
-        session.mode !== 'opencode' &&
-        ctx.store.getConfig().ralphEnabled &&
-        !session.ralphTracker.autoEnableDisabled
-      ) {
+      // Ralph tracker is Claude-specific
+      if (session.mode === 'claude' && ctx.store.getConfig().ralphEnabled && !session.ralphTracker.autoEnableDisabled) {
         autoConfigureRalph(session, session.workingDir, ctx);
         if (!session.ralphTracker.enabled) {
           session.ralphTracker.enable();
@@ -1028,6 +1033,15 @@ export function registerSessionRoutes(
         );
       }
     }
+    if (mode === 'codex') {
+      const { isCodexAvailable } = await import('../../utils/codex-cli-resolver.js');
+      if (!isCodexAvailable()) {
+        return createErrorResponse(
+          ApiErrorCode.OPERATION_FAILED,
+          'Codex CLI not found. Install @openai/codex and make sure `codex` is on PATH.'
+        );
+      }
+    }
 
     // Resolve case path: check linked-cases registry first, then fall back to CASES_DIR.
     // This mirrors the behaviour of resolveCasePath() in case-routes so that linked
@@ -1057,8 +1071,8 @@ export function registerSessionRoutes(
         writeFileSync(join(casePath, 'CLAUDE.md'), claudeMd);
 
         // Write .claude/settings.local.json with hooks for desktop notifications
-        // (Claude-specific — OpenCode uses its own plugin system)
-        if (mode !== 'opencode') {
+        // Claude-specific hooks
+        if (mode === 'claude') {
           await writeHooksConfig(casePath);
         }
 
@@ -1070,7 +1084,7 @@ export function registerSessionRoutes(
 
     // Strip stale disk entries for keys this request is actively setting (Claude only —
     // see POST /api/sessions for full rationale).
-    if (mode !== 'opencode' && envOverrides && Object.keys(envOverrides).length > 0) {
+    if (mode === 'claude' && envOverrides && Object.keys(envOverrides).length > 0) {
       await stripCaseEnvKeys(casePath, Object.keys(envOverrides));
     }
 
@@ -1132,7 +1146,7 @@ export function registerSessionRoutes(
         });
         ctx.broadcast(SseEvent.SessionInteractive, { id: session.id, mode: 'shell' });
       } else {
-        // Both 'claude' and 'opencode' modes use startInteractive()
+        // AI backend modes use startInteractive()
         await session.startInteractive();
         getLifecycleLog().log({
           event: 'started',

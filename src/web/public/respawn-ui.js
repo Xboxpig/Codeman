@@ -735,8 +735,39 @@ Object.assign(CodemanApp.prototype, {
     this.showToast(`Deleted preset: ${preset.name}`, 'success');
   },
 
+  getEditingSessionMode() {
+    return this.sessions.get(this.editingSessionId)?.mode || 'claude';
+  },
+
+  applyRespawnModeUi(mode) {
+    const isCodex = mode === 'codex';
+    const intervalRow = document.getElementById('modalCodexRespawnIntervalRow');
+    intervalRow?.classList.toggle('hidden', !isCodex);
+
+    document.querySelectorAll('[data-respawn-claude-only]').forEach(el => {
+      el.style.display = isCodex ? 'none' : '';
+    });
+
+    const prompt = document.getElementById('modalRespawnPrompt');
+    if (prompt) {
+      prompt.placeholder = isCodex ? 'Prompt to send to Codex on each interval' : 'Prompt to send when idle';
+      if (isCodex && (!prompt.value || prompt.value === 'update all the docs and CLAUDE.md')) {
+        prompt.value = 'Continue working on the current task. If it is complete, choose the next useful step and proceed.';
+      }
+    }
+  },
+
+  getCodexPromptIntervalMs() {
+    const input = document.getElementById('modalCodexRespawnInterval');
+    const seconds = Math.min(600, Math.max(1, parseInt(input?.value, 10) || 60));
+    if (input) input.value = String(seconds);
+    return seconds * 1000;
+  },
+
   // Get respawn config from modal inputs
   getModalRespawnConfig() {
+    const mode = this.getEditingSessionMode();
+    const isCodex = mode === 'codex';
     const updatePrompt = document.getElementById('modalRespawnPrompt').value;
     const sendClear = document.getElementById('modalRespawnSendClear').checked;
     const sendInit = document.getElementById('modalRespawnSendInit').checked;
@@ -756,11 +787,13 @@ Object.assign(CodemanApp.prototype, {
     return {
       respawnConfig: {
         enabled: true,  // Fix: ensure enabled is set so pre-saved configs with enabled: false get overridden
+        ...(isCodex ? { idleTimeoutMs: this.getCodexPromptIntervalMs() } : {}),
         updatePrompt,
-        sendClear,
-        sendInit,
-        kickstartPrompt,
-        autoAcceptPrompts,
+        sendClear: isCodex ? false : sendClear,
+        sendInit: isCodex ? false : sendInit,
+        kickstartPrompt: isCodex ? undefined : kickstartPrompt,
+        autoAcceptPrompts: isCodex ? false : autoAcceptPrompts,
+        ...(isCodex ? { aiIdleCheckEnabled: false, aiPlanCheckEnabled: false } : {}),
       },
       durationMinutes,
       autoCompactEnabled,
@@ -789,10 +822,12 @@ Object.assign(CodemanApp.prototype, {
 
     try {
       // Enable respawn on the session
+      const payload = { config: respawnConfig };
+      if (durationMinutes) payload.durationMinutes = durationMinutes;
       const res = await fetch(`/api/sessions/${this.editingSessionId}/respawn/enable`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ config: respawnConfig, durationMinutes })
+        body: JSON.stringify(payload)
       });
       const data = await res.json();
       if (data.error) throw new Error(data.error);

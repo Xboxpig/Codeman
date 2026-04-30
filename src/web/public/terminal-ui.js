@@ -45,7 +45,7 @@ Object.assign(CodemanApp.prototype, {
         brightCyan: '#66d9e8',
         brightWhite: '#ffffff',
       },
-      fontFamily: '"Fira Code", "Cascadia Code", "JetBrains Mono", "SF Mono", Monaco, monospace',
+      fontFamily: '"Noto Sans Mono", "Noto Sans Mono CJK SC", "Noto Sans CJK SC", "Noto Sans Symbols 2", "Noto Sans Symbols", "Noto Color Emoji", monospace',
       // Use smaller font on mobile to fit more columns (prevents wrapping of Claude's status line)
       fontSize: MobileDetection.getDeviceType() === 'mobile' ? 10 : 14,
       lineHeight: 1.2,
@@ -1225,6 +1225,9 @@ Object.assign(CodemanApp.prototype, {
         // Disable it by clearing any pending text.
         this._localEchoOverlay.clear();
         this._localEchoEnabled = false;
+      } else if (session.mode === 'codex') {
+        // Codex uses a similar prompt glyph to Claude, but not the same codepoint.
+        this._localEchoOverlay.setPrompt({ type: 'character', char: '\u203a', offset: 2 });
       } else {
         // Claude Code: scan for ❯ prompt character
         this._localEchoOverlay.setPrompt({ type: 'character', char: '\u276f', offset: 2 });
